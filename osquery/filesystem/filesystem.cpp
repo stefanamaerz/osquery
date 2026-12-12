@@ -50,6 +50,14 @@ HIDDEN_FLAG(bool, allow_unsafe, false, "Allow unsafe executable permissions");
 namespace {
 const size_t kMaxRecursiveGlobs = 64;
 
+#ifdef WIN32
+const size_t kMaxGlobPatternLength = 32767;
+#elif defined(PATH_MAX) && PATH_MAX > 4096
+const size_t kMaxGlobPatternLength = PATH_MAX;
+#else
+const size_t kMaxGlobPatternLength = 4096;
+#endif
+
 constexpr std::size_t kBlockSize = 16384;
 
 Status checkFileReadLimit(std::size_t file_size,
@@ -383,8 +391,22 @@ static void dfsTraverseDirectories(const std::string& current_path,
 static void genGlobs(std::string path,
                      std::vector<std::string>& results,
                      GlobLimits limits) {
+  if (path.size() > kMaxGlobPatternLength) {
+    LOG(WARNING) << "Glob pattern exceeds maximum allowed length ("
+                 << kMaxGlobPatternLength << "): " << path.substr(0, 100)
+                 << "...";
+    return;
+  }
+
   // Use our helped escape/replace for wildcards.
   replaceGlobWildcards(path, limits);
+
+  if (path.size() > kMaxGlobPatternLength) {
+    LOG(WARNING) << "Glob pattern exceeds maximum allowed length ("
+                 << kMaxGlobPatternLength << "): " << path.substr(0, 100)
+                 << "...";
+    return;
+  }
 
   // inodes of traversed directories to avoid loops from symlinks
   std::set<DirIdentifier> dir_inos;
