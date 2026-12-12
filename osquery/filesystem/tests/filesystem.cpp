@@ -497,6 +497,23 @@ TEST_F(FilesystemTests, test_wildcard_invalid_path) {
   EXPECT_EQ(results.size(), 0U);
 }
 
+TEST_F(FilesystemTests, test_glob_oversized_pattern) {
+#ifdef WIN32
+  const size_t target_len = 32768;
+#else
+  const size_t target_len = 4097;
+#endif
+  std::string long_pattern = "%";
+  while (long_pattern.size() < target_len) {
+    long_pattern += "/a";
+  }
+
+  std::vector<std::string> results;
+  auto status = resolveFilePattern(long_pattern, results);
+  EXPECT_TRUE(status.ok());
+  EXPECT_TRUE(results.empty());
+}
+
 TEST_F(FilesystemTests, test_wildcard_dotdot_files) {
   std::vector<std::string> results;
   auto status = resolveFilePattern(
