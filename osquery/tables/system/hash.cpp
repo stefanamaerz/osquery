@@ -75,6 +75,9 @@ struct FileHashCache {
   /// Cache index, the file path.
   std::string path;
 
+  /// The HashType mask the cached hashes were computed for.
+  int mask;
+
   /// Comparison function for organizing the LRU heap.
   static bool greater(const FileHashCache* l, const FileHashCache* r) {
     return l->cache_access_time > r->cache_access_time;
@@ -84,14 +87,19 @@ struct FileHashCache {
    * @brief Do-it-all access function.
    *
    * Maintains the cache of hash sums, stats file at path, if it has changed or
-   * it is not present in cache calculates the hashes and caches the result.
+   * it does not hold every requested algorithm, calculates the hashes and
+   * caches the result.
    *
    * @param path the path of file to hash.
+   * @param mask the HashType mask of the algorithms to compute.
    * @param out stores the calculated hashes.
    *
    * @return true if succeeded, false if something went wrong.
    */
-  static bool load(const std::string& path, MultiHashes& out, Logger& logger);
+  static bool load(const std::string& path,
+                   int mask,
+                   MultiHashes& out,
+                   Logger& logger);
 };
 
 #if defined(WIN32)
@@ -164,6 +172,7 @@ bool statInvalid(const HashStat& st, const FileHashCacheStat& fh) {
 } // namespace detail
 
 bool FileHashCache::load(const std::string& path,
+                         int mask,
                          MultiHashes& out,
                          Logger& logger) {
   // synchronize the access to cache
@@ -200,22 +209,23 @@ bool FileHashCache::load(const std::string& path,
       }
     }
 
-    auto hashes = hashMultiFromFile(
-        HASH_TYPE_MD5 | HASH_TYPE_SHA1 | HASH_TYPE_SHA256, path);
+    auto hashes = hashMultiFromFile(mask, path);
     FileHashCache rec = {detail::statFields(st), // .stat_fields
                          time(nullptr), // .cache_access_time
                          std::move(hashes), // .hashes
-                         path}; // .path
+                         path, // .path
+                         mask}; // .mask
     cache[path] = std::move(rec);
     lru.push_back(&cache[path]);
     std::push_heap(lru.begin(), lru.end(), FileHashCache::greater);
     out = cache[path].hashes;
-  } else if (detail::statInvalid(st, entry->second.stat_fields)) { // changed
-    auto hashes = hashMultiFromFile(
-        HASH_TYPE_MD5 | HASH_TYPE_SHA1 | HASH_TYPE_SHA256, path);
+  } else if (detail::statInvalid(st, entry->second.stat_fields) || // changed
+             (entry->second.mask & mask) != mask) { // missing an algorithm
+    auto hashes = hashMultiFromFile(mask, path);
     entry->second.cache_access_time = time(nullptr);
     entry->second.stat_fields = detail::statFields(st);
     entry->second.hashes = std::move(hashes);
+    entry->second.mask = mask;
     std::make_heap(lru.begin(), lru.end(), FileHashCache::greater);
     out = entry->second.hashes;
   } else { // ok, got it
@@ -234,17 +244,29 @@ void genHashForFile(const std::string& path,
   // Must provide the path, filename, directory separate from boost path->string
   // helpers to match any explicit (query-parsed) predicate constraints.
   auto tr = TableRowHolder(new DynamicTableRow());
+  int mask = 0;
+  if (context.isColumnUsed("md5")) {
+    mask |= HASH_TYPE_MD5;
+  }
+  if (context.isColumnUsed("sha1")) {
+    mask |= HASH_TYPE_SHA1;
+  }
+  if (context.isColumnUsed("sha256")) {
+    mask |= HASH_TYPE_SHA256;
+  }
+
   MultiHashes hashes;
-  if (!FLAGS_disable_hash_cache) {
-    FileHashCache::load(path, hashes, logger);
+  if (mask == 0) {
+    // No digest column is read, so the file need not be opened.
+  } else if (!FLAGS_disable_hash_cache) {
+    FileHashCache::load(path, mask, hashes, logger);
   } else {
     if (context.isCached(path)) {
       // Use the inner-query cache if the global hash cache is disabled.
       // This protects against hashing the same content twice in the same query.
       tr = context.getCache(path);
     } else {
-      hashes = hashMultiFromFile(
-          HASH_TYPE_MD5 | HASH_TYPE_SHA1 | HASH_TYPE_SHA256, path);
+      hashes = hashMultiFromFile(mask, path);
       std::this_thread::sleep_for(std::chrono::milliseconds(FLAGS_hash_delay));
     }
   }

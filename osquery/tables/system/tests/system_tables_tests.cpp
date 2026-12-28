@@ -418,6 +418,27 @@ TEST_F(HashTableTest, test_cache_updates) {
   EXPECT_EQ(rows[0].at("md5"), badContentMd5);
 }
 
+TEST_F(HashTableTest, test_cache_recomputes_digest_missing_from_cache) {
+  SetContent(0);
+  std::string where = " from hash where path='" + tmpPath.string() + "'";
+
+  SQL r1("select sha256" + where);
+  ASSERT_EQ(r1.rows().size(), 1U);
+  EXPECT_EQ(r1.rows()[0].at("sha256"), contentSha256);
+
+  SQL r2("select md5, sha1" + where);
+  ASSERT_EQ(r2.rows().size(), 1U);
+  EXPECT_EQ(r2.rows()[0].at("md5"), contentMd5);
+  EXPECT_EQ(r2.rows()[0].at("sha1"), contentSha1);
+}
+
+TEST_F(HashTableTest, test_count_without_digest_columns) {
+  SetContent(0);
+  SQL r("select count(*) as n from hash where path='" + tmpPath.string() + "'");
+  ASSERT_EQ(r.rows().size(), 1U);
+  EXPECT_EQ(r.rows()[0].at("n"), "1");
+}
+
 class HashCacheStatTests : public testing::Test {};
 
 namespace {
